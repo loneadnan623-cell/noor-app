@@ -206,7 +206,7 @@ body.ds .reel .shape{display:none}
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.4/firebase-app.js";
-import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,deleteUser} from "https://www.gstatic.com/firebasejs/10.12.4/firebase-auth.js";
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,deleteUser,EmailAuthProvider,reauthenticateWithCredential,updatePassword} from "https://www.gstatic.com/firebasejs/10.12.4/firebase-auth.js";
 import {getFirestore,collection,doc,setDoc,deleteDoc,onSnapshot,query,where} from "https://www.gstatic.com/firebasejs/10.12.4/firebase-firestore.js";
 'use strict';
 /* =====================================================================
@@ -893,7 +893,7 @@ function stickHTML(x,i,s){
  if(x.t==='loc') return `<div class="stick" style="${pos}"><span>${ic('pin')} ${esc(x.q)}</span></div>`;
  if(x.t==='countdown'){ const ms=(x.d||0)-Date.now(); const dl=ms>0?Math.ceil(ms/DAY)+' days to go':'Time is up'; return `<div class="stick" style="${pos}"><b>${esc(x.q)}</b><div>${esc(dl)}</div></div>`; }
  if(x.t==='tag') return `<div class="stick" style="${pos}"><span>#${esc(x.q.replace(/^#/,''))}</span></div>`;
- if(x.t==='link') return `<div class="stick" style="${pos}"><span>${esc(x.q)}</span><div class="muted" style="font-size:12px">Link sticker (not opened in demo)</div></div>`;
+ if(x.t==='link') return `<div class="stick" style="${pos}"><span>${esc(x.q)}</span><div class="muted" style="font-size:12px">Link sticker (opening links is Coming soon)</div></div>`;
  return '';
 }
 function closeStory(){ if(S.sv){ clearInterval(S.sv.t); } S.sv=null; closeLayer(); render(); }
@@ -909,7 +909,7 @@ function reelsOverlay(start){
   const vurl=VIDS[r.id]||r.src;
   const media=vurl?`<video src="${vurl}" muted loop playsinline data-vid="${r.id}" aria-label="Your video reel"></video>`:(r.thumb&&!r.vid?`<div class="bg" style="background-image:url(${r.thumb});background-size:cover;inset:0;animation:none"></div>`:`<div class="bg" style="background-color:${PAL[k][0]};background-image:${patURL(k)}"></div><div class="shape" style="left:10%;top:18%;background:${PAL[k][1]}"></div><div class="shape" style="right:6%;bottom:30%;width:30%;background:${PAL[k][2]};animation-duration:9s"></div>`);
   return `<section class="reel" data-rid="${r.id}" aria-label="Reel ${i+1} of ${list.length}" role="region">${media}
-   <div class="cap2"><b>@${esc(r.by)}</b><div>${esc(r.cap)}</div>${r.vid&&!vurl?'<small>Your video is not kept after the app reloads. Pick it again to replay.</small>':''}<small class="muted" style="color:#ddd">No music. Sound is off in this demo.</small></div>
+   <div class="cap2"><b>@${esc(r.by)}</b><div>${esc(r.cap)}</div>${r.vid&&!vurl?'<small>Your video is not kept after the app reloads. Pick it again to replay.</small>':''}<small class="muted" style="color:#ddd">No music. Sound is off for now.</small></div>
    <div class="side">
     <button data-a="rlike" data-id="${r.id}" aria-pressed="${r.likes.includes(DB.me)}" aria-label="Like reel">${ic('heart',r.likes.includes(DB.me))}<span>${r.likes.length}</span></button>
     <button data-a="rcmt" data-id="${r.id}" aria-label="Comments on reel">${ic('comment')}<span>${r.cmts.length}</span></button>
@@ -920,7 +920,7 @@ function reelsOverlay(start){
  }).join('');
  $('#layer').innerHTML=`<div class="reelov" role="dialog" aria-modal="true" aria-label="Reels">
   <div class="reelbar" id="rbar"></div>
-  <div class="reeltop"><button data-a="rclose" aria-label="Close reels">Close</button><span style="display:flex;gap:6px"><button data-a="rvadd" aria-label="Add your video">Add video</button><button data-a="rauto" aria-label="Toggle auto scroll">Auto: ${DB.set.auto?'on':'off'}</button></span></div>
+  <div class="reeltop"><button data-a="rclose" aria-label="Close reels">Close</button><span style="display:flex;gap:6px"><button data-a="rvadd" aria-label="Add your video, up to about 600 KB">Add video (up to 600 KB)</button><button data-a="rauto" aria-label="Toggle auto scroll">Auto: ${DB.set.auto?'on':'off'}</button></span></div>
   <input type="file" id="vfile" accept="video/*" hidden>
   <div class="reelscroll" id="rscroll" tabindex="0" aria-label="Reels feed. Use arrow keys to move.">${html}</div>
  </div>`;
@@ -941,11 +941,16 @@ function rscrollUpdate(){
 function closeReels(){ if(S.rv&&S.rv.t) clearInterval(S.rv.t); S.rv=null; closeLayer(); }
 
 /* ---------- create: reel from a video file (session only) ---------- */
+// Video limit: the picked file must be at most 600 KB. The browser cannot shrink video here without a large extra library,
+// so a longer or bigger clip has to be trimmed before it is picked. The saved text (video plus thumbnail) must also fit one
+// cloud item (MAX_DOC, 900000 characters) with room to spare, so it is checked again below.
+const VID_MAX_BYTES=600000;
 async function addVideoReel(file){
- if(file.size>380000){ toast('That clip is too big to share. Please pick a short video under about 350 KB.'); return null; }
+ if(file.size>VID_MAX_BYTES){ toast('That clip is too big to share. Please pick a short video under about 600 KB.'); return null; }
  const url=URL.createObjectURL(file);
  const thumb=await videoThumb(url);
  const src=await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=()=>rej(fr.error); fr.readAsDataURL(file); });
+ if(src.length+(thumb||'').length+2000>880000){ URL.revokeObjectURL(url); toast('That clip is too big to share. Please pick a shorter video under about 600 KB.'); return null; }
  const r={id:uid(),by:DB.me,art:0,cap:(DRAFT.cap||'My reel').slice(0,140),likes:[],cmts:[],at:Date.now(),thumb,vid:true,src};
  VIDS[r.id]=url;
  DB.reels.unshift(r);
@@ -1030,6 +1035,13 @@ function applyPrefs(){
 }
 
 /* ---------- accounts ---------- */
+// Password reset: people log in with a username, and Firebase sees that as username@noorapp.net.
+// That is not a real inbox, so Firebase cannot email a reset link to it. Noor does not fake one.
+// Instead, a logged-in person can change the password in Settings (the current password is checked first),
+// and a locked-out person is told to ask the person who runs Noor.
+// Optional real email at sign-up: NOT added in this version. Saving it would need a private, owner-only
+// place in the database (the current rules let every signed-in person read profiles), and changing the
+// login email would break how usernames log in. Revisit this with a rules change if it is wanted.
 function authView(){
  const sg=V.auth==='signup';
  return `<div class="auth wrap" style="max-width:420px;margin:0 auto;padding-top:28px">
@@ -1042,7 +1054,8 @@ function authView(){
  ${sg?`<label class="setrow" style="border:0;margin:8px 0"><input type="checkbox" id="ag"><span>I agree to the <button class="btn2 sm" data-a="policy" data-t="guide">Community guidelines</button></span></label>`:''}
  <div class="err" role="alert" aria-live="assertive" style="color:var(--red);min-height:20px">${esc(V.err||'')}</div>
  <div class="btnrow"><button class="btn" data-a="authgo">${sg?'Create account':'Log in'}</button></div>
- <p class="muted" style="font-size:13px">Your account is kept online, so you can log in from any phone. There is no password reset yet, so keep your password safe.</p>
+ <p class="muted" style="font-size:13px">Your account is kept online, so you can log in from any phone. Keep your password safe.</p>
+ ${sg?'':`<div style="margin-top:6px"><button class="btn2 sm" data-a="forgot" aria-expanded="${!!V.forgot}">Forgot password?</button></div>${V.forgot?`<div class="card" role="status" style="margin-top:8px"><b>Password reset</b><p class="muted" style="font-size:13px">Noor cannot send a reset email yet. Accounts use a username, not a real email address, so there is no inbox to send one to.</p><p class="muted" style="font-size:13px">If you are still logged in on a phone, open Settings and use Change password. If you are locked out, ask the person who runs Noor to help you.</p></div>`:''}`}
  <div style="margin-top:14px"><button class="btn2 sm" data-a="policy" data-t="privacy">Privacy policy</button> <button class="btn2 sm" data-a="policy" data-t="terms">Terms</button></div></div>`;
 }
 async function authGo(){
@@ -1126,7 +1139,7 @@ function profileView(u){
  <div style="margin-top:8px"><b>${esc(x.name)}</b> ${x.priv?`<span class="badge">${ic('lock')} Private</span>`:''} <br><small class="muted">${x.pron?esc(x.pron)+' · ':''}@${esc(u)}${x.cat?' · '+esc(x.cat):''}</small>
   <p style="margin:6px 0;white-space:pre-wrap">${capHTML(x.bio||'')}</p>${x.link?`<small class="muted">${esc(x.link)}</small><br>`:''}${x.loc?`<small class="muted">${ic('pin').replace('<svg','<svg width="14" height="14"')} ${esc(x.loc)}</small>`:''}</div>
  ${own?`<div class="btnrow" style="margin-top:10px"><button class="btn2" data-a="editprofile">Edit profile</button><button class="btn2" data-a="nav" data-t="archive">Archive</button><button class="btn2" data-a="nav" data-t="collections">Saved</button><button class="btn2" data-a="nav" data-t="reqs">Requests (${me.reqIn.length})</button></div>
- <div class="btnrow" style="margin-top:6px"><button class="btn2" data-a="nav" data-t="insights">Insights</button><button class="btn2" data-a="qrsheet">QR code (demo)</button><button class="btn2" data-a="copyprof" data-u="${esc(u)}">Copy profile link</button></div>`
+ <div class="btnrow" style="margin-top:6px"><button class="btn2" data-a="nav" data-t="insights">Insights</button><button class="btn2" disabled aria-disabled="true">QR code (Coming soon)</button><button class="btn2" data-a="copyprof" data-u="${esc(u)}">Copy profile link</button></div>`
  :`<div class="btnrow" style="margin-top:10px">${blocked?`<button class="btn" data-a="blockgo" data-u="${esc(u)}">Unblock</button>`:hasBlockedMe?'':`<button class="btn ${state==='Follow'?'':'btn2'}" data-a="follow" data-u="${esc(u)}" aria-pressed="${state==='Following'}">${state==='Follow'?'Follow':state}</button><button class="btn2" data-a="msgto" data-u="${esc(u)}">Message</button>`}</div>`}
  ${hl.length||own?`<div class="hlrow" style="display:flex;gap:12px;overflow-x:auto;padding:12px 0">${hl.map((h,i)=>`<button class="hl" data-a="hlopen" data-u="${esc(u)}" data-i="${i}" aria-label="Highlight ${esc(h.title)}"><span class="hlb">${h.list[0]&&h.list[0].img?`<img src="${h.list[0].img}" alt="">`:''}</span><small>${esc(h.title)}</small></button>`).join('')}${own?`<button class="hl" data-a="hlnew"><span class="hlb plusbtn">${ic('plus')}</span><small>New</small></button>`:''}</div>`:''}
  <div class="tabs" role="tablist">${[['posts','Posts'],['reels','Reels'],['tagged','Tagged'],...(own?[['saved','Saved']]:[])].map(([k,l])=>`<button role="tab" class="${tab===k?'on':''}" aria-selected="${tab===k}" data-a="ptab" data-t="${k}">${l}</button>`).join('')}</div>
@@ -1202,7 +1215,7 @@ function messagesView(){
  <div class="tabs" role="tablist"><button role="tab" class="${V.ctab==='primary'?'on':''}" aria-selected="${V.ctab==='primary'}" data-a="ctab" data-t="primary">${t('primary')}</button><button role="tab" class="${V.ctab==='requests'?'on':''}" aria-selected="${V.ctab==='requests'}" data-a="ctab" data-t="requests">${t('requests')} (${reqs.length})</button><button role="tab" class="${V.ctab==='channels'?'on':''}" aria-selected="${V.ctab==='channels'}" data-a="ctab" data-t="channels">${t('channels')}</button></div>
  ${V.ctab==='channels'?'':`<label for="msrch" class="muted" style="display:block;margin-top:8px">Search chats</label><input id="msrch" data-a="msrch" maxlength="80" value="${esc(V.msrch||'')}" placeholder="Name or message text" style="margin-bottom:6px">`}
  ${rows}
- <div class="card" style="margin-top:12px"><b>Calls and live (demo)</b><p class="muted">Calls need a server to connect two phones, so this only previews your own camera and mic. Nothing is sent to anyone.</p><div class="btnrow"><button class="btn2 sm" data-a="nav" data-t="calls">Open calls demo</button></div></div>
+ <div class="card" style="margin-top:12px"><b>Calls and live (Coming soon)</b><p class="muted">Voice and video calls are Coming soon. Noor cannot connect two phones yet, so nothing here calls anyone.</p><div class="btnrow"><button class="btn2 sm" data-a="nav" data-t="calls">About calls</button></div></div>
  </div>`;
 }
 function lastAt(c){ const l=c.msgs[c.msgs.length-1]; return l?l.at:0; }
@@ -1259,7 +1272,6 @@ function scheduleReply(c,other){
   c.msgs.forEach(z=>{ if(z.by===DB.me) z.seen=DB.set.rr; });
   c.msgs.push(m); c.unread=V.v!=='chat'||V.arg!==c.id; save(); if(V.v==='chat'&&V.arg===c.id) render();
  },1600+Math.random()*1200);
- TMRS[c.id]=TMRS[c.id];
 }
 function msgSheet(cid,mid){
  const c=chatOf(cid), m=c&&c.msgs.find(z=>z.id===mid); if(!m) return;
@@ -1303,7 +1315,7 @@ function channelView(id){
   const votes=p.votes||{}; const tot=Object.keys(votes).length;
   let b;
   if(p.t==='poll') b=`<b>${esc(p.txt)}</b>${(p.opts||[]).map((o,i)=>{const n=Object.values(votes).filter(v=>v===i).length; return `<button class="o" data-a="chvote" data-id="${c.id}" data-pid="${p.id}" data-i="${i}" ${sub?'':'disabled'}>${esc(o)} · ${n}</button>`;}).join('')}<small class="muted">${tot} votes</small>`;
-  else if(p.t==='link') b=`<div>${esc(p.txt)}</div><small class="muted">Link (not opened in demo)</small>`;
+  else if(p.t==='link') b=`<div>${esc(p.txt)}</div><small class="muted">Link (opening links is Coming soon)</small>`;
   else b=`<div>${capHTML(p.txt)}</div>`;
   return `<div class="card">${b}<small class="muted">${ago(p.at)}</small></div>`;
  }).join('')||'<p class="muted">No posts yet.</p>';
@@ -1357,7 +1369,7 @@ function notifsView(){
  <div class="tabs" role="tablist" style="overflow-x:auto">${cats.map(c=>`<button role="tab" class="${V.ntab===c?'on':''}" aria-selected="${V.ntab===c}" data-a="ntab" data-t="${c}">${c==='all'?'All':c[0].toUpperCase()+c.slice(1)}</button>`).join('')}</div>
  <div class="btnrow" style="margin:8px 0"><button class="btn2 sm" data-a="reqsnav">Follow requests (${meU().reqIn.length})</button></div>
  ${rows||'<p class="muted">Nothing here yet. Likes, comments and follows show up in this list.</p>'}
- <p class="muted" style="font-size:13px">Alerts shown here follow your settings. Push alerts on a closed phone need a server, which this demo does not have.</p></div>`;
+ <p class="muted" style="font-size:13px">Alerts shown here follow your settings. Alerts on a closed phone are Coming soon.</p></div>`;
 }
 
 /* ---------- collections ---------- */
@@ -1455,10 +1467,10 @@ function safetyView(){
   <div class="sec">Enforcement notices</div>${notices.length?notices.map(n=>`<div class="card" style="margin-top:6px"><b>${esc(n.title)}</b><p class="muted" style="margin:4px 0">${esc(n.txt)}</p><small class="muted">${new Date(n.at).toLocaleDateString()}</small></div>`).join(''):'<p class="muted">No enforcement notices on this phone.</p>'}
   <div class="sec">Appeals</div>${appeals.length?appeals.map(a=>`<div class="row" style="padding:6px 0"><span style="flex:1">${esc(a.txt.slice(0,80))}</span><small class="muted">${esc(a.status)}</small></div>`).join(''):'<p class="muted">You have no appeals.</p>'}
   <div class="btnrow"><button class="btn2 sm" data-a="appealnew">Start an appeal</button></div>
-  <div class="sec">Support</div><div class="card"><p>If you are in danger or thinking about harming yourself, contact your local emergency number now or go to the nearest hospital. Talk to someone you trust and ask them to stay with you. This demo cannot connect you to a helpline.</p></div>
+  <div class="sec">Support</div><div class="card"><p>If you are in danger or thinking about harming yourself, contact your local emergency number now or go to the nearest hospital. Talk to someone you trust and ask them to stay with you. Noor cannot connect you to a helpline yet.</p></div>
   <div class="sec">Account protection</div>
-  <label class="setrow"><input type="checkbox" data-a="setbool" data-k="loginAlerts" ${DB.set.loginAlerts?'checked':''}><span>Login alerts (demo)</span></label>
-  <label class="setrow"><input type="checkbox" data-a="setbool" data-k="twofa" ${DB.set.twofa?'checked':''}><span>Two-step login (demo only, no codes are sent)</span></label>
+  <label class="setrow"><input type="checkbox" disabled aria-disabled="true" ${DB.set.loginAlerts?'checked':''}><span>Login alerts (Coming soon)</span></label>
+  <label class="setrow"><input type="checkbox" disabled aria-disabled="true" ${DB.set.twofa?'checked':''}><span>Two-step login (Coming soon)</span></label>
   <p class="muted">If you are in danger or thinking of harming yourself, call your local emergency number now.</p>
  </div>`;
 }
@@ -1481,16 +1493,22 @@ function settingsView(){
   <label for="sethw">Hidden words in comments (comma separated)</label><input id="sethw" maxlength="200" value="${esc(s.hw||'')}" data-a="settext" data-k="hw">
   ${row('auto','Auto-play reels',s.auto)}
   <div class="sec">Account</div>
+  ${canChangePw()?`<div class="card" style="margin-bottom:10px"><b>Change password</b>
+   <p class="muted" style="font-size:13px">Type your current password, then a new one (at least 6 characters). Passwords are not saved or shown anywhere.</p>
+   <label for="pwcur">Current password</label><input id="pwcur" type="password" maxlength="64" autocomplete="current-password">
+   <label for="pwnew">New password (at least 6 characters)</label><input id="pwnew" type="password" maxlength="64" autocomplete="new-password">
+   <label for="pwnew2">Type the new password again</label><input id="pwnew2" type="password" maxlength="64" autocomplete="new-password">
+   <div class="btnrow"><button class="btn2" data-a="pwchange">Change password</button></div></div>`:'<p class="muted" style="font-size:13px">Change password is available when you are logged in to your Noor account.</p>'}
   <div class="btnrow"><button class="btn2" data-a="nav" data-t="safety">Safety and privacy</button><button class="btn2" data-a="nav" data-t="archive">Archive</button></div>
   <div class="btnrow" style="margin-top:8px"><button class="btn2" data-a="policy" data-t="privacy">Privacy policy</button><button class="btn2" data-a="policy" data-t="terms">Terms</button><button class="btn2" data-a="policy" data-t="guide">Community guide</button></div>
   <div class="sec">Your data</div>
   <div class="btnrow"><button class="btn2" data-a="exportdata">Export my data (JSON)</button><button class="btn2" data-a="delask">Delete my account</button></div>
   <div class="sec">About this app</div>
-  <div class="card"><b>Noor</b> <span class="badge">Live</span>
+  <div class="card"><b>Noor</b>
    <p class="muted">Version 2. No ads, no payments and no tracking. Your account, posts, stories, reels and messages are kept online.</p>
-   <p><b>Works here:</b> sign up, posts with photos, likes, comments, follow requests, stories, reels, messages, saved items, prayer times, Qibla and the dhikr counter.</p>
-   <p><b>Still demo screens:</b> calls, QR codes, login codes and two-step login. They do not work yet.</p>
-   <p><b>Not yet:</b> alerts when the app is closed, password reset, and using Noor with no internet.</p></div>
+   <p><b>Works here:</b> sign up, posts with photos, likes, comments, follow requests, stories, reels, messages, saved items, prayer times, Qibla, the dhikr counter, and Change password in Settings.</p>
+   <p><b>Coming soon:</b> voice and video calls, profile QR codes, login codes, two-step login, alerts when the app is closed, a password reset by email, and using Noor with no internet.</p>
+</div>
   <div class="btnrow" style="margin-top:12px"><button class="btn" data-a="logout">Log out</button></div>
   <p class="muted">Your account and posts are kept online.</p>
  </div>`;
@@ -1544,19 +1562,14 @@ function toolsView(){
 }
 
 function callsView(){
- return pageHead('Calls')+`<div class="wrap"><div class="card"><b>Calls need a server</b><p class="muted">Real voice and video calls need a connection between people, which this single file cannot make. Calls are not connected in this demo.</p>
- <div class="btnrow"><button class="btn2" data-a="callgo" data-k="voice">Preview voice call screen</button><button class="btn2" data-a="callgo" data-k="video">Preview video call screen</button></div></div></div>`;
+ return pageHead('Calls')+`<div class="wrap"><div class="card"><b>Calls: Coming soon</b><p class="muted">Real voice and video calls need a connection between two phones. Noor cannot make that yet, so no calls are made and nothing is sent or recorded here.</p>
+ <div class="btnrow"><button class="btn2" disabled aria-disabled="true">Voice call: Coming soon</button><button class="btn2" disabled aria-disabled="true">Video call: Coming soon</button></div></div></div>`;
 }
 
 /* ---------- sheets ---------- */
 function userMenu(u){
  const me=meU(); const blocked=me.blk.includes(u);
  sheet(sheetOpts('Options',`${optRow('copyprof','Copy profile link','share')}${optRow('reportuser','Report account','flag')}${blocked?optRow('blockgo','Unblock','user'):optRow('blockask','Block','user','danger')}`).replace(/data-a="(copyprof|reportuser|blockgo|blockask)"/g,(m,a)=>`data-a="${a}" data-u="${esc(u)}"`),'Options');
-}
-function qrDemo(u){
- let h=hash(u), cells=''; const n=21;
- for(let y=0;y<n;y++) for(let x=0;x<n;x++){ h=(h*1103515245+12345)>>>0; if((h>>>16)&1) cells+=`<rect x="${x}" y="${y}" width="1" height="1"/>`; }
- sheet(sheetOpts('Profile code',`<div class="wrap" style="text-align:center"><svg viewBox="0 0 21 21" width="200" height="200" role="img" aria-label="Demo code pattern, not scannable" style="background:#fff;padding:6px;border-radius:8px"><g fill="#000">${cells}</g></svg><p class="muted">Demo pattern only. It is not a real code and cannot be scanned.</p></div>`),'Profile code');
 }
 function reportAct(kind,id){ reportSheet(kind,id); }
 
@@ -1637,8 +1650,30 @@ ACT.qset=el=>{ V.srch=el.dataset.q; addSearch(el.dataset.q); render(); };
 /* auth */
 ACT.authtab=el=>{ V.auth=el.dataset.t; V.err=''; render(); };
 ACT.authgo=()=>authGo();
+ACT.forgot=()=>{ V.forgot=!V.forgot; render(); };
 ACT.policy=el=>nav('policy',el.dataset.t);
 ACT.logout=()=>{ logout(); };
+// Settings: change password. Firebase first re-checks the current password, then sets the new one.
+// Passwords typed here are read once and never saved, logged or shown again.
+function canChangePw(){ return !!(FB.auth&&FB.auth.currentUser&&FB.auth.currentUser.email); }
+ACT.pwchange=async()=>{
+ const cur=$('#pwcur')?.value||'', n1=$('#pwnew')?.value||'', n2=$('#pwnew2')?.value||'';
+ if(!canChangePw()){ toast('Log in first, then try again.'); return; }
+ if(!cur){ toast('Type your current password.'); return; }
+ if(n1.length<6){ toast('The new password needs at least 6 characters.'); return; }
+ if(n1!==n2){ toast('The two new passwords are not the same.'); return; }
+ if(n1===cur){ toast('Pick a new password that is different.'); return; }
+ try{
+  const u=FB.auth.currentUser;
+  await reauthenticateWithCredential(u,EmailAuthProvider.credential(u.email,cur));
+  await updatePassword(u,n1);
+  ['#pwcur','#pwnew','#pwnew2'].forEach(s=>{ const el=$(s); if(el) el.value=''; });
+  toast('Your password is changed.');
+ }catch(e){
+  const c=(e&&e.code)||'';
+  toast(c==='auth/wrong-password'||c==='auth/invalid-credential'||c==='auth/invalid-login-credentials' ? 'Your current password is not right.' : c==='auth/requires-recent-login' ? 'Please log out, log in again, then try once more.' : authMsg(e));
+ }
+};
 
 /* profile and follows */
 ACT.follow=el=>{ followAct(el.dataset.u); render(); };
@@ -1650,7 +1685,7 @@ ACT.blockgo=el=>{ closeLayer(); toggleBlock(el.dataset.u); render(); };
 ACT.closefriend=el=>toggleIn('close',el.dataset.u,['Added to Close Friends','Removed from Close Friends']);
 ACT.reportuser=el=>reportSheet('user',el.dataset.u);
 ACT.copyprof=el=>showLink(linkFor('user',el.dataset.u));
-ACT.qrsheet=()=>qrDemo(DB.me);
+ACT.qrsheet=()=>sheet(sheetOpts('Profile code',`<div class="wrap"><p>Profile QR codes are Coming soon. To share your profile now, use Copy profile link.</p></div>`),'Profile code');
 ACT.editprofile=()=>nav('editprofile');
 ACT.flist=el=>nav('followlist',el.dataset.u+'|'+el.dataset.k);
 ACT.rmfol=el=>{ rmFollower(el.dataset.u); render(); };
@@ -1736,7 +1771,7 @@ ACT.sresp=el=>{ const s=DB.stories.find(x=>x.id===el.dataset.sid); const x=s&&s.
 ACT.squiz=el=>{ const s=DB.stories.find(x=>x.id===el.dataset.sid); const x=s&&s.stick[+el.dataset.i]; if(!x) return; x.picked=+el.dataset.j; save(); showStory(); };
 ACT.sq=el=>{ const inp=el.parentElement.querySelector('input'); const v=(inp&&inp.value||'').trim(); if(!v){ toast('Type an answer first.'); return; } const s=DB.stories.find(x=>x.id===el.dataset.sid); if(s){ s.rep.push({by:DB.me,txt:v.slice(0,100)}); save(); } toast('Answer sent'); };
 ACT.sviewers=()=>{ const s=S.sv&&S.sv.list[S.sv.i]; if(!s) return; sheet(sheetOpts('Viewers',`<div class="wrap">${s.views.length?s.views.map(u=>`<div class="row" style="padding:6px 0">@${esc(u)}</div>`).join(''):'<p class="muted">No views yet.</p>'}</div>`),'Viewers'); };
-ACT.sinsight=()=>{ const s=S.sv&&S.sv.list[S.sv.i]; if(!s) return; sheet(sheetOpts('Story insights',`<div class="wrap"><p>${s.views.length} views and ${s.rep.length} replies on this phone. Local demo.</p></div>`),'Story insights'); };
+ACT.sinsight=()=>{ const s=S.sv&&S.sv.list[S.sv.i]; if(!s) return; sheet(sheetOpts('Story insights',`<div class="wrap"><p>${s.views.length} views and ${s.rep.length} replies, counted on this phone only.</p></div>`),'Story insights'); };
 ACT.sarch=()=>{ const s=S.sv&&S.sv.list[S.sv.i]; if(s){ s.arch=true; save(); } toast('Story archived'); nextStory(); };
 ACT.sclose=()=>closeStory();
 ACT.sprev=()=>prevStory();
@@ -1746,10 +1781,10 @@ ACT.srheart=()=>{ const s=S.sv&&S.sv.list[S.sv.i]; if(s){ s.rep.push({by:DB.me,t
 
 /* reels */
 ACT.rlike=el=>{ const r=DB.reels.find(x=>x.id===el.dataset.id); if(!r) return; r.likes=r.likes||[]; r.likes=r.likes.includes(DB.me)?r.likes.filter(x=>x!==DB.me):[...r.likes,DB.me]; save(); el.setAttribute('aria-pressed',r.likes.includes(DB.me)); };
-ACT.rcmt=()=>toast('Reel comments are not part of this demo.');
+ACT.rcmt=()=>toast('Comments on reels are Coming soon.');
 ACT.rsave=el=>{ const r=DB.reels.find(x=>x.id===el.dataset.id); if(!r) return; r.savedBy=r.savedBy||[]; r.savedBy=r.savedBy.includes(DB.me)?r.savedBy.filter(x=>x!==DB.me):[...r.savedBy,DB.me]; save(); toast(r.savedBy.includes(DB.me)?'Saved':'Removed'); };
 ACT.rshare=el=>{ closeReels(); showLink(linkFor('reel',el.dataset.id)); };
-ACT.rsnd=()=>toast('Sending reels to chats is not part of this demo.');
+ACT.rsnd=()=>toast('Reel sound is Coming soon. Videos are muted for now.');
 ACT.rclose=()=>closeReels();
 ACT.rvadd=()=>{ const i=document.createElement('input'); i.type='file'; i.accept='video/*'; i.onchange=()=>{ if(i.files[0]) addVideoReel(i.files[0]); }; i.click(); };
 ACT.rauto=()=>{ DB.set.auto=!DB.set.auto; save(); toast(DB.set.auto?'Auto-play on':'Auto-play off'); };
@@ -1766,9 +1801,6 @@ ACT.dhikr=()=>{ const D=DB.prefs.dhikr; D.count++; D.total++; if(D.count>=D.targ
 ACT.dreset=()=>{ const D=DB.prefs.dhikr; D.count=0; save(); render(); };
 ACT.geo=()=>{ if(!navigator.geolocation){ toast('Location is not available on this phone.'); return; } navigator.geolocation.getCurrentPosition(p=>{ DB.prefs.loc={name:'My location',lat:+p.coords.latitude.toFixed(4),lng:+p.coords.longitude.toFixed(4),tz:-new Date().getTimezoneOffset()/60}; DB.prefs.manual=null; save(); toast('Location saved'); render(); },()=>toast('Location was not allowed.')); };
 
-/* calls (demo) */
-ACT.callgo=el=>{ const vid=el.dataset.k==='video'; sheet(sheetOpts('Call preview',`<div class="wrap" style="text-align:center"><p>${vid?'Video':'Voice'} call preview on this phone only. Calls need a server, so nobody is connected here.</p>${vid?`<video id="camv" autoplay playsinline muted style="width:100%;max-height:260px;border-radius:12px;background:#000" aria-label="Your camera preview, not sent anywhere"></video><div class="btnrow" style="margin-top:8px"><button class="btn2" data-a="camstart">Start camera preview</button></div>`:''}<button class="btn2" data-a="closesheet" style="margin-top:8px">Close</button></div>`),'Call preview'); };
-ACT.camstart=async()=>{ try{ if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)) throw new Error('none'); stopCam(); S.cam=await navigator.mediaDevices.getUserMedia({video:true,audio:false}); const v=$('#camv'); if(!v){ stopCam(); return; } v.srcObject=S.cam; v.play().catch(()=>{}); toast('Camera preview is on. Nothing is sent.'); }catch(e){ toast('Camera is not available here or was not allowed.'); } };
 ACT.insrange=el=>{ V.insDays=+el.dataset.d; render(); };
 ACT.inscsv=()=>{ const days=V.insDays??30, since=days?Date.now()-days*DAY:0; const rows=DB.posts.filter(p=>p.by===DB.me&&!p.arch&&(p.at||0)>=since).map(p=>[p.id,new Date(p.at||0).toISOString(),(p.likes||[]).length,(p.cmts||[]).length,(p.cap||'').replace(/\s+/g,' ')]); const csv=['post_id,created,likes,comments,caption'].concat(rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(','))).join('\n'); sheet(sheetOpts('Insights CSV',`<div class="wrap"><p class="muted">Your post numbers. Select the text and save it.</p><textarea readonly id="expd" style="min-height:200px;font-family:monospace;font-size:12px" aria-label="Insights CSV">${esc(csv)}</textarea><div class="btnrow" style="margin-top:8px"><button class="btn2" data-a="selectall" data-id="expd">Select all</button></div></div>`),'Insights CSV'); };
 ACT.selectall=el=>{ const t=$('#'+el.dataset.id); if(t){ t.focus(); t.select(); } };
