@@ -1,6 +1,6 @@
 // Noor service worker: keeps the app shell available offline.
 // Firebase and Google requests are never cached; they always go to the network.
-const CACHE = 'noor-v2';
+const CACHE = 'noor-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', event => {
